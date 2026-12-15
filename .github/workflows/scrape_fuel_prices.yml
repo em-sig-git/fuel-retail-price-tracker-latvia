@@ -31,7 +31,7 @@ jobs:
 
       - name: Verify live Viada Chromium fallback
         run: |
-          python - <<'PY'
+          xvfb-run -a python - <<'PY'
           import requests
           from src.fuel_retail_price_tracker_latvia.scrapers.browser import fetch_rendered_html
           from src.fuel_retail_price_tracker_latvia.scrapers.latvia import ViadaScraper
@@ -53,7 +53,7 @@ jobs:
 
       - name: Run scraper
         id: scrape
-        run: python -m src.fuel_retail_price_tracker_latvia.main
+        run: xvfb-run -a python -m src.fuel_retail_price_tracker_latvia.main
 
       - name: Commit updated data
         run: |
