@@ -12,6 +12,7 @@ from src.fuel_retail_price_tracker_latvia.validation import validate_brand_recor
 
 
 FETCH_HTML = "src.fuel_retail_price_tracker_latvia.scrapers.latvia.fetch_html"
+BROWSER_FETCH = "src.fuel_retail_price_tracker_latvia.scrapers.latvia.fetch_rendered_html"
 CHALLENGE_HTML = (
     "<html><title>One moment, please...</title>"
     "<body>Please wait while your request is being verified...</body></html>"
@@ -47,6 +48,9 @@ class ViadaTests(unittest.TestCase):
     def setUp(self) -> None:
         self.sleep = self.enterContext(patch(
             "src.fuel_retail_price_tracker_latvia.scrapers.latvia.time.sleep"
+        ))
+        self.browser_fetch = self.enterContext(patch(
+            BROWSER_FETCH, side_effect=ScrapeError("browser unavailable")
         ))
 
     def scrape(self, html: str):
@@ -132,6 +136,7 @@ class ViadaTests(unittest.TestCase):
             rows = list(ViadaScraper(session).scrape("2026-11-27T08:40+02:00"))
             fetch.assert_called_once_with(ViadaScraper.source_url, session=session)
         self.assertTrue(all(row.source_url == ViadaScraper.source_url for row in rows))
+        self.browser_fetch.assert_not_called()
 
     def test_verification_page_uses_live_api_content_without_mixing_fuel_types(self) -> None:
         with requests.Session() as session, patch(
@@ -233,7 +238,7 @@ class ViadaTests(unittest.TestCase):
         self.assertEqual(len(rows), 7)
         self.assertTrue(all(row.source_url == ViadaScraper.source_url for row in rows))
 
-    def test_persistent_verification_failure_stops_after_three_attempts(self) -> None:
+    def test_persistent_failure_stops_after_three_attempts_and_one_browser(self) -> None:
         with (
             requests.Session() as session,
             patch(FETCH_HTML, return_value=CHALLENGE_HTML) as fetch,
@@ -242,6 +247,30 @@ class ViadaTests(unittest.TestCase):
                 list(ViadaScraper(session).scrape("2026-12-15T10:20+02:00"))
         self.assertEqual(fetch.call_count, 6)
         self.assertEqual(self.sleep.call_args_list, [call(5), call(15)])
+        self.browser_fetch.assert_called_once()
+
+    def test_browser_recovers_after_both_http_sources_stay_on_verification(self) -> None:
+        self.browser_fetch.side_effect = None
+        self.browser_fetch.return_value = self.api_price_html()
+        timestamp = "2026-12-15T10:20+02:00"
+        with requests.Session() as session, patch(FETCH_HTML, return_value=CHALLENGE_HTML):
+            rows = list(ViadaScraper(session).scrape(timestamp))
+        self.assertEqual(len(rows), 7)
+        self.assertTrue(all(row.timestamp == timestamp for row in rows))
+        self.assertTrue(all(row.source_url == ViadaScraper.source_url for row in rows))
+        self.browser_fetch.assert_called_once_with(
+            ViadaScraper.source_url, selector=".fuel-table > .fuel-table__row, table tr"
+        )
+        validate_brand_records("Viada", [row.to_dict() for row in rows])
+
+    def test_browser_output_is_validated_before_it_is_accepted(self) -> None:
+        self.browser_fetch.side_effect = None
+        self.browser_fetch.return_value = '<div class="fuel-table">' + fuel_row(
+            "95 Multi FX", "1.607", [("ADUS Ulmaņa", "Kārļa Ulmaņa gatve 67, Rīga")]
+        ) + "</div>"
+        with requests.Session() as session, patch(FETCH_HTML, return_value=CHALLENGE_HTML):
+            with self.assertRaisesRegex(ScrapeError, "browser fallback failed.*missing required fuel"):
+                list(ViadaScraper(session).scrape("2026-12-15T10:20+02:00"))
 
     def test_empty_api_response_has_an_explicit_diagnostic(self) -> None:
         with requests.Session() as session, patch(

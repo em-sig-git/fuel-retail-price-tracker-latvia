@@ -19,6 +19,7 @@ from ..utils import (
 )
 from ..validation import validate_brand_records
 from .base import BaseBrandScraper
+from .browser import fetch_rendered_html
  
  
 class CircleKScraper(BaseBrandScraper):
@@ -166,10 +167,22 @@ class ViadaScraper(BaseBrandScraper):
                 return self._scrape_once(timestamp)
             except ScrapeError as exc:
                 logging.warning("Viada attempt %s/%s failed: %s", attempt, len(self.retry_delays), exc)
-                if attempt == len(self.retry_delays):
-                    raise ScrapeError(
-                        f"Viada price collection failed after {attempt} attempts: {exc}"
-                    ) from exc
+                last_error = exc
+
+        logging.warning("Viada: HTTP sources exhausted; trying the official price page in Chromium")
+        try:
+            html = fetch_rendered_html(
+                self.source_url, selector=".fuel-table > .fuel-table__row, table tr"
+            )
+            records = self._parse_html(html, timestamp, self.source_url)
+            validate_brand_records(self.brand, [record.to_dict() for record in records])
+            logging.info("Viada: collected %s price rows with Chromium", len(records))
+            return records
+        except ScrapeError as exc:
+            raise ScrapeError(
+                f"Viada price collection failed after {len(self.retry_delays)} attempts "
+                f"({last_error}); browser fallback failed ({exc})"
+            ) from exc
 
     def _scrape_once(self, timestamp: str) -> List[FuelRecord]:
         try:
