@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import requests
 
@@ -44,6 +44,11 @@ def api_response(html: str, **overrides) -> str:
 
 
 class ViadaTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.sleep = self.enterContext(patch(
+            "src.fuel_retail_price_tracker_latvia.scrapers.latvia.time.sleep"
+        ))
+
     def scrape(self, html: str):
         with requests.Session() as session, patch(FETCH_HTML, return_value=html):
             return list(ViadaScraper(session).scrape("2026-11-13T08:27+02:00"))
@@ -95,10 +100,14 @@ class ViadaTests(unittest.TestCase):
             self.scrape(html)
 
     def test_old_table_still_parses_the_icon_based_fuel_code(self) -> None:
-        rows = self.scrape("""
+        html = """
             <table><tr><td><img src="/uploads/petrol_d_ecto_new.png"></td>
             <td>1.617 EUR</td><td>ADUS Ulmaņa: Kārļa Ulmaņa gatve 67, Rīga.</td></tr></table>
-        """)
+        """
+        with requests.Session() as session:
+            rows = ViadaScraper(session)._parse_html(
+                html, "2026-11-13T08:27+02:00", ViadaScraper.source_url
+            )
         self.assertEqual(
             [(row.fuel_code, row.price_eur_l, row.dus_address) for row in rows],
             [("Ecto-DD", 1.617, "ADUS Ulmaņa: Kārļa Ulmaņa gatve 67, Rīga")],
@@ -161,7 +170,8 @@ class ViadaTests(unittest.TestCase):
     def test_api_for_another_page_is_rejected(self) -> None:
         with requests.Session() as session, patch(
             FETCH_HTML,
-            side_effect=[CHALLENGE_HTML, api_response(self.api_price_html(), link="https://www.viada.lv/")],
+            side_effect=lambda url, **kwargs: CHALLENGE_HTML if url == ViadaScraper.source_url
+            else api_response(self.api_price_html(), link="https://www.viada.lv/"),
         ):
             with self.assertRaisesRegex(ScrapeError, "did not return the official Latvian price page"):
                 list(ViadaScraper(session).scrape("2026-11-27T08:40+02:00"))
@@ -174,7 +184,69 @@ class ViadaTests(unittest.TestCase):
             api_response("", content=None),
         ]:
             with self.subTest(response=response[:70]), requests.Session() as session, patch(
-                FETCH_HTML, side_effect=[CHALLENGE_HTML, response]
+                FETCH_HTML, side_effect=lambda url, **kwargs: CHALLENGE_HTML
+                if url == ViadaScraper.source_url else response
             ):
                 with self.assertRaisesRegex(ScrapeError, "official page API failed"):
                     list(ViadaScraper(session).scrape("2026-11-27T08:40+02:00"))
+
+    def test_incomplete_primary_uses_complete_api_instead_of_losing_the_brand(self) -> None:
+        partial = '<div class="fuel-table">' + fuel_row(
+            "95 Multi FX", "1.607", [("ADUS Ulmaņa", "Kārļa Ulmaņa gatve 67, Rīga")]
+        ) + "</div>"
+        with requests.Session() as session, patch(
+            FETCH_HTML, side_effect=[partial, api_response(self.api_price_html())]
+        ) as fetch:
+            rows = list(ViadaScraper(session).scrape("2026-12-15T10:20+02:00"))
+        self.assertEqual(fetch.call_count, 2)
+        self.assertEqual(len(rows), 7)
+        self.assertTrue(all(row.source_url == ViadaScraper.api_url for row in rows))
+        validate_brand_records("Viada", [row.to_dict() for row in rows])
+
+    def test_both_verification_pages_are_retried_and_live_api_recovers(self) -> None:
+        timestamp = "2026-12-15T10:20+02:00"
+        with (
+            requests.Session() as session,
+            patch(FETCH_HTML, side_effect=[
+                CHALLENGE_HTML, CHALLENGE_HTML,
+                CHALLENGE_HTML, api_response(self.api_price_html()),
+            ]) as fetch,
+        ):
+            rows = list(ViadaScraper(session).scrape(timestamp))
+        self.assertEqual(fetch.call_count, 4)
+        self.sleep.assert_called_once_with(5)
+        self.assertEqual(len(rows), 7)
+        self.assertTrue(all(row.timestamp == timestamp for row in rows))
+        self.assertTrue(all(row.source_url == ViadaScraper.api_url for row in rows))
+
+    def test_primary_can_recover_after_both_sources_fail(self) -> None:
+        with (
+            requests.Session() as session,
+            patch(FETCH_HTML, side_effect=[
+                requests.Timeout("primary timed out"), requests.HTTPError("503 unavailable"),
+                self.api_price_html(),
+            ]) as fetch,
+        ):
+            rows = list(ViadaScraper(session).scrape("2026-12-15T10:20+02:00"))
+        self.assertEqual(fetch.call_count, 3)
+        self.sleep.assert_called_once_with(5)
+        self.assertEqual(len(rows), 7)
+        self.assertTrue(all(row.source_url == ViadaScraper.source_url for row in rows))
+
+    def test_persistent_verification_failure_stops_after_three_attempts(self) -> None:
+        with (
+            requests.Session() as session,
+            patch(FETCH_HTML, return_value=CHALLENGE_HTML) as fetch,
+        ):
+            with self.assertRaisesRegex(ScrapeError, "failed after 3 attempts.*non-JSON.*One moment"):
+                list(ViadaScraper(session).scrape("2026-12-15T10:20+02:00"))
+        self.assertEqual(fetch.call_count, 6)
+        self.assertEqual(self.sleep.call_args_list, [call(5), call(15)])
+
+    def test_empty_api_response_has_an_explicit_diagnostic(self) -> None:
+        with requests.Session() as session, patch(
+            FETCH_HTML, side_effect=lambda url, **kwargs: CHALLENGE_HTML
+            if url == ViadaScraper.source_url else ""
+        ):
+            with self.assertRaisesRegex(ScrapeError, "non-JSON content.*length=0"):
+                list(ViadaScraper(session).scrape("2026-12-15T10:20+02:00"))

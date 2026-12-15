@@ -2,6 +2,7 @@ from __future__ import annotations
  
 import json
 import logging
+import time
 from typing import Iterable, List
  
 import requests
@@ -134,6 +135,7 @@ class ViadaScraper(BaseBrandScraper):
     brand = "Viada"
     source_url = "https://www.viada.lv/zemakas-degvielas-cenas/"
     api_url = "https://www.viada.lv/wp-json/wp/v2/pages/8830"
+    retry_delays = (0, 5, 15)
     # Keep the historical CSV codes and record the current label separately.
     fuel_label_map = {
         "95 multi fx": "Ecto-95",
@@ -156,10 +158,25 @@ class ViadaScraper(BaseBrandScraper):
     }
  
     def scrape(self, timestamp: str) -> Iterable[FuelRecord]:
+        for attempt, delay in enumerate(self.retry_delays, start=1):
+            if delay:
+                logging.info("Viada: retrying both official sources in %s seconds", delay)
+                time.sleep(delay)
+            try:
+                return self._scrape_once(timestamp)
+            except ScrapeError as exc:
+                logging.warning("Viada attempt %s/%s failed: %s", attempt, len(self.retry_delays), exc)
+                if attempt == len(self.retry_delays):
+                    raise ScrapeError(
+                        f"Viada price collection failed after {attempt} attempts: {exc}"
+                    ) from exc
+
+    def _scrape_once(self, timestamp: str) -> List[FuelRecord]:
         try:
             html = fetch_html(self.source_url, session=self.session)
             records = self._parse_html(html, timestamp, self.source_url)
             if records:
+                validate_brand_records(self.brand, [record.to_dict() for record in records])
                 return records
             title_tag = soupify(html).title
             title = clean_text(title_tag.get_text())[:120] if title_tag else "(no title)"
@@ -169,7 +186,16 @@ class ViadaScraper(BaseBrandScraper):
             logging.warning("Viada price page failed: %s; trying official page API", exc)
 
         try:
-            payload = json.loads(fetch_html(self.api_url, session=self.session))
+            api_text = fetch_html(self.api_url, session=self.session)
+            try:
+                payload = json.loads(api_text)
+            except ValueError as exc:
+                title_tag = soupify(api_text).title
+                title = clean_text(title_tag.get_text())[:120] if title_tag else "(no title)"
+                raise ScrapeError(
+                    f"Viada API returned non-JSON content; title={title!r}, "
+                    f"length={len(api_text)}"
+                ) from exc
             if not isinstance(payload, dict) or (
                 payload.get("id") != 8830
                 or payload.get("link") != self.source_url
