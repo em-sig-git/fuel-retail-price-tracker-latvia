@@ -136,10 +136,6 @@ class ViadaScraper(BaseBrandScraper):
     brand = "Viada"
     source_url = "https://www.viada.lv/zemakas-degvielas-cenas/"
     api_url = "https://www.viada.lv/wp-json/wp/v2/pages/8830"
-    api_headers = {
-        "Accept": "application/json",
-        "User-Agent": "LatviaFuelPriceTracker/0.1 (+https://github.com/em-sig-git/fuel-retail-price-tracker-latvia)",
-    }
     retry_delays = (0, 5, 15)
     # Keep the historical CSV codes and record the current label separately.
     fuel_label_map = {
@@ -203,7 +199,7 @@ class ViadaScraper(BaseBrandScraper):
             logging.warning("Viada price page failed: %s; trying official page API", exc)
 
         try:
-            api_text = fetch_html(self.api_url, session=self.session, headers=self.api_headers)
+            api_text = fetch_html(self.api_url, session=self.session)
             try:
                 payload = json.loads(api_text)
             except ValueError as exc:

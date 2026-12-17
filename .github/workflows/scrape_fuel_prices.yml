@@ -13,7 +13,10 @@ permissions:
 
 jobs:
   scrape:
-    runs-on: ubuntu-24.04
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
@@ -31,15 +34,12 @@ jobs:
       - name: Install Chromium for Viada fallback
         run: python -m playwright install --with-deps chromium
 
-      - name: Compare normal and typed API requests
-        run: python -m scripts.inspect_viada_response
-
       - name: Run tests
         run: python -m unittest discover -s tests -v
 
       - name: Run scraper
         id: scrape
-        run: xvfb-run -a python -m src.fuel_retail_price_tracker_latvia.main
+        run: python -m src.fuel_retail_price_tracker_latvia.main
 
       - name: Commit updated data
         if: false
