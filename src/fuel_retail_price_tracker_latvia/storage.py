@@ -40,6 +40,6 @@ def merge_and_save(df_new: pd.DataFrame, path: Path = OUTPUT_CSV) -> pd.DataFram
             by=["timestamp", "brand", "fuel_code", "dus_address"],
             ascending=[False, True, True, True],
         )
-    df_combined.to_csv(path, sep=";", decimal=",", index=False, encoding="utf-8-sig")
+    df_combined.to_csv(path, sep=";", decimal=",", index=False, encoding="utf-8-sig", lineterminator="\n")
     logging.info("Saved %s rows to %s", len(df_combined), path)
     return df_combined
