@@ -1,7 +1,15 @@
 name: Scrape fuel prices
 
 on:
+  push:
+    branches:
+      - "codex/viada-access-recovery-20261217"
   workflow_dispatch:
+    inputs:
+      retry_viada:
+        description: "Also run the separate Viada recovery job"
+        type: boolean
+        default: false
   schedule:
     - cron: "20 10-18/2 * * *"
       timezone: "Europe/Riga"
@@ -9,9 +17,15 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: fuel-prices-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   scrape:
     runs-on: ubuntu-24.04
+    outputs:
+      missing_brands: ${{ steps.scrape.outputs.missing_brands }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
@@ -34,7 +48,15 @@ jobs:
 
       - name: Run scraper
         id: scrape
-        run: xvfb-run -a python -m src.fuel_retail_price_tracker_latvia.main
+        run: |
+          xvfb-run -a python - <<'PY'
+          from unittest.mock import patch
+          from src.fuel_retail_price_tracker_latvia.main import run
+          from src.fuel_retail_price_tracker_latvia.scrapers.latvia import ViadaScraper
+          from src.fuel_retail_price_tracker_latvia.utils import ScrapeError
+          with patch.object(ViadaScraper, "scrape", side_effect=ScrapeError("Simulated Viada verification failure for recovery validation")):
+              raise SystemExit(run())
+          PY
 
       - name: Commit updated data
         run: |
@@ -42,4 +64,37 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data/*.csv
           git diff --cached --quiet || git commit -m "Update fuel price data"
+          git push
+
+  retry_viada:
+    name: Recover missing Viada data
+    needs: scrape
+    if: ${{ !cancelled() && (contains(needs.scrape.outputs.missing_brands, 'Viada') || inputs.retry_viada == true) }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout latest data from the same branch
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.ref_name }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.14.3"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Install Chromium for Viada fallback
+        run: python -m playwright install --with-deps chromium
+
+      - name: Collect only Viada in a fresh runner
+        run: xvfb-run -a python -m src.fuel_retail_price_tracker_latvia.main --brands Viada
+
+      - name: Commit recovered Viada data
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/*.csv
+          git diff --cached --quiet || git commit -m "Recover Viada fuel price data"
           git push

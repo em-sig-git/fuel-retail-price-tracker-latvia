@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import logging
 import os
 from collections.abc import Iterable
@@ -17,8 +18,10 @@ from .validation import validate_brand_records
 NOTIFY_BRANDS = frozenset({"Circle K", "Viada", "Virši"})
 
 
-def report_missing_brands(successful_brands: Iterable[str]) -> list[str]:
-    missing_brands = sorted(NOTIFY_BRANDS.difference(successful_brands))
+def report_missing_brands(
+    successful_brands: Iterable[str], watched_brands: Iterable[str] = NOTIFY_BRANDS
+) -> list[str]:
+    missing_brands = sorted(set(watched_brands).difference(successful_brands))
     output_path = os.environ.get("GITHUB_OUTPUT")
     if output_path:
         with open(output_path, "a", encoding="utf-8") as output:
@@ -32,7 +35,17 @@ def report_missing_brands(successful_brands: Iterable[str]) -> list[str]:
     return missing_brands
 
 
-def run() -> int:
+def run(only_brands: Iterable[str] | None = None) -> int:
+    scrapers = LATVIA_SCRAPERS
+    watched_brands = NOTIFY_BRANDS
+    if only_brands is not None:
+        requested = set(only_brands)
+        available = {scraper.brand for scraper in LATVIA_SCRAPERS}
+        unknown = requested - available
+        if not requested or unknown:
+            raise ScrapeError(f"Invalid brand selection: {', '.join(sorted(unknown)) or '(empty)'}")
+        scrapers = [scraper for scraper in LATVIA_SCRAPERS if scraper.brand in requested]
+        watched_brands = NOTIFY_BRANDS.intersection(requested)
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     LOG_DIR.mkdir(parents=True, exist_ok=True)
     setup_logging()
@@ -45,7 +58,7 @@ def run() -> int:
     failed_brands = []
     session = requests.Session()
 
-    for scraper_cls in LATVIA_SCRAPERS:
+    for scraper_cls in scrapers:
         scraper = scraper_cls(session)
         try:
             rows = [record.to_dict() for record in scraper.scrape(timestamp=timestamp)]
@@ -57,7 +70,7 @@ def run() -> int:
             logging.exception("%s failed: %s", scraper.brand, exc)
             failed_brands.append(scraper.brand)
 
-    report_missing_brands(successful_brands)
+    report_missing_brands(successful_brands, watched_brands)
 
     df_new = as_dataframe(all_rows)
     if df_new.empty:
@@ -78,4 +91,6 @@ def run() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(run())
+    parser = argparse.ArgumentParser(description="Collect current Latvian retail fuel prices")
+    parser.add_argument("--brands", nargs="+", help="Collect only these configured brands")
+    raise SystemExit(run(parser.parse_args().brands))
