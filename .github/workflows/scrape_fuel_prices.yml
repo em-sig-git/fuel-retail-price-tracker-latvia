@@ -1,8 +1,6 @@
 name: Scrape fuel prices
 
 on:
-  push:
-    branches: [codex/viada-access-recovery-20261217]
   workflow_dispatch:
   schedule:
     - cron: "20 10-18/2 * * *"
@@ -38,19 +36,6 @@ jobs:
       - name: Install Chromium for Viada fallback
         run: python -m playwright install --with-deps chromium
 
-      - name: Verify Chromium starts on Windows
-        run: |
-          python - <<'PY'
-          from playwright.sync_api import sync_playwright
-          with sync_playwright() as pw:
-              browser = pw.chromium.launch(headless=False)
-              page = browser.new_page()
-              page.set_content('<div class="price">1.75</div>')
-              assert page.locator(".price").inner_text() == "1.75"
-              browser.close()
-          print("Headed Chromium launch passed")
-          PY
-
       - name: Run tests
         run: python -m unittest discover -s tests -v
 
@@ -58,11 +43,7 @@ jobs:
         id: scrape
         run: python -m src.fuel_retail_price_tracker_latvia.main
 
-      - name: Inspect CSV changes
-        run: git diff --numstat -- data/*.csv
-
       - name: Commit updated data
-        if: false
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
