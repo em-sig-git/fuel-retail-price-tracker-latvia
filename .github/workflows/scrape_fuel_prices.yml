@@ -28,11 +28,11 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Install browsers for Viada fallback
-        run: python -m playwright install --with-deps chromium webkit
+      - name: Install Chromium for Viada fallback
+        run: python -m playwright install --with-deps chromium
 
-      - name: Compare both standard browsers on the live Viada page
-        run: xvfb-run -a python -m scripts.inspect_viada_response
+      - name: Compare normal and typed API requests
+        run: python -m scripts.inspect_viada_response
 
       - name: Run tests
         run: python -m unittest discover -s tests -v

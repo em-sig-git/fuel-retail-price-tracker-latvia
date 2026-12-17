@@ -37,8 +37,11 @@ class ScrapeError(RuntimeError):
     pass
 
 
-def fetch_html(url: str, *, session: requests.Session, timeout: int = 45) -> str:
-    response = session.get(url, headers=DEFAULT_HEADERS, timeout=timeout)
+def fetch_html(
+    url: str, *, session: requests.Session, timeout: int = 45,
+    headers: dict[str, str] | None = None,
+) -> str:
+    response = session.get(url, headers={**DEFAULT_HEADERS, **(headers or {})}, timeout=timeout)
     response.raise_for_status()
     return response.text
 

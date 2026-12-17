@@ -136,6 +136,10 @@ class ViadaScraper(BaseBrandScraper):
     brand = "Viada"
     source_url = "https://www.viada.lv/zemakas-degvielas-cenas/"
     api_url = "https://www.viada.lv/wp-json/wp/v2/pages/8830"
+    api_headers = {
+        "Accept": "application/json",
+        "User-Agent": "LatviaFuelPriceTracker/0.1 (+https://github.com/em-sig-git/fuel-retail-price-tracker-latvia)",
+    }
     retry_delays = (0, 5, 15)
     # Keep the historical CSV codes and record the current label separately.
     fuel_label_map = {
@@ -169,14 +173,14 @@ class ViadaScraper(BaseBrandScraper):
                 logging.warning("Viada attempt %s/%s failed: %s", attempt, len(self.retry_delays), exc)
                 last_error = exc
 
-        logging.warning("Viada: HTTP sources exhausted; trying the rendered official price page")
+        logging.warning("Viada: HTTP sources exhausted; trying the official price page in Chromium")
         try:
             html = fetch_rendered_html(
                 self.source_url, selector=".fuel-table > .fuel-table__row, table tr"
             )
             records = self._parse_html(html, timestamp, self.source_url)
             validate_brand_records(self.brand, [record.to_dict() for record in records])
-            logging.info("Viada: collected %s price rows from the rendered price page", len(records))
+            logging.info("Viada: collected %s price rows with Chromium", len(records))
             return records
         except ScrapeError as exc:
             raise ScrapeError(
@@ -199,7 +203,7 @@ class ViadaScraper(BaseBrandScraper):
             logging.warning("Viada price page failed: %s; trying official page API", exc)
 
         try:
-            api_text = fetch_html(self.api_url, session=self.session)
+            api_text = fetch_html(self.api_url, session=self.session, headers=self.api_headers)
             try:
                 payload = json.loads(api_text)
             except ValueError as exc:

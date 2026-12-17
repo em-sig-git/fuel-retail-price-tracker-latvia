@@ -148,6 +148,10 @@ class ViadaTests(unittest.TestCase):
                 [call.args[0] for call in fetch.call_args_list],
                 [ViadaScraper.source_url, ViadaScraper.api_url],
             )
+            self.assertEqual(fetch.call_args_list[1].kwargs["headers"], {
+                "Accept": "application/json",
+                "User-Agent": "LatviaFuelPriceTracker/0.1 (+https://github.com/em-sig-git/fuel-retail-price-tracker-latvia)",
+            })
         self.assertIn("One moment, please...", " ".join(logs.output))
         self.assertEqual(
             [(row.fuel_code, row.fuel_name_raw, row.price_eur_l) for row in rows],
