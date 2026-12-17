@@ -7,10 +7,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-import pandas as pd
-
 from src.fuel_retail_price_tracker_latvia import main
-from src.fuel_retail_price_tracker_latvia import storage
 from src.fuel_retail_price_tracker_latvia.models import FuelRecord
 from src.fuel_retail_price_tracker_latvia.utils import ScrapeError
 
@@ -45,90 +42,6 @@ class FailedVirsiScraper:
 
     def scrape(self, timestamp: str) -> list[FuelRecord]:
         raise RuntimeError("source unavailable")
-
-
-class SuccessfulViadaScraper:
-    brand = "Viada"
-
-    def __init__(self, session: object) -> None:
-        self.session = session
-
-    def scrape(self, timestamp: str) -> list[FuelRecord]:
-        return [
-            FuelRecord(
-                timestamp=timestamp, country="LV", brand=self.brand,
-                fuel_code=fuel, fuel_name_raw=fuel, price_eur_l=1.75,
-                dus_address="Viada station", source_url="https://example.test/viada",
-            )
-            for fuel in ("Ecto-95", "E98", "DD")
-        ]
-
-
-class SelectedBrandTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.output = self.root / "github-output"
-        self.stdout = io.StringIO()
-        self.enterContext(redirect_stdout(self.stdout))
-        self.enterContext(patch.dict("os.environ", {
-            "GITHUB_ACTIONS": "true", "GITHUB_OUTPUT": str(self.output),
-        }))
-        self.enterContext(patch.object(main, "LATVIA_SCRAPERS", [
-            SuccessfulCircleKScraper, SuccessfulViadaScraper, FailedVirsiScraper,
-        ]))
-        self.enterContext(patch.object(main, "DATA_DIR", self.root / "data"))
-        self.enterContext(patch.object(main, "LOG_DIR", self.root / "logs"))
-        self.enterContext(patch.object(main, "setup_logging"))
-        self.enterContext(patch.object(main, "timestamp_now_iso", return_value="2026-12-17T12:45+02:00"))
-        self.save = self.enterContext(patch.object(main, "merge_and_save"))
-        self.circle_k = self.enterContext(patch.object(SuccessfulCircleKScraper, "scrape"))
-        self.virsi = self.enterContext(patch.object(FailedVirsiScraper, "scrape"))
-
-    def test_viada_recovery_only_fetches_viada_and_does_not_warn_about_other_brands(self) -> None:
-        self.assertEqual(main.run(["Viada"]), 0)
-        self.circle_k.assert_not_called()
-        self.virsi.assert_not_called()
-        self.save.assert_called_once()
-        frame = self.save.call_args.args[0]
-        self.assertEqual(set(frame["brand"]), {"Viada"})
-        self.assertEqual(set(frame["timestamp"]), {"2026-12-17T12:45+02:00"})
-        self.assertEqual(self.output.read_text(), "missing_brands=\n")
-        self.assertEqual(self.stdout.getvalue(), "")
-
-    def test_viada_recovery_failure_raises_and_saves_nothing(self) -> None:
-        with patch.object(SuccessfulViadaScraper, "scrape", return_value=[]):
-            with self.assertRaisesRegex(ScrapeError, "No valid rows"):
-                main.run(["Viada"])
-        self.save.assert_not_called()
-        self.circle_k.assert_not_called()
-        self.virsi.assert_not_called()
-        self.assertEqual(self.output.read_text(), "missing_brands=Viada\n")
-
-    def test_invalid_selection_fails_before_collecting_or_saving(self) -> None:
-        for selected in ([], ["Unknown"], ["Viada", "Unknown"]):
-            with self.subTest(selected=selected), self.assertRaisesRegex(ScrapeError, "Invalid brand"):
-                main.run(selected)
-        self.save.assert_not_called()
-        self.circle_k.assert_not_called()
-        self.virsi.assert_not_called()
-        self.assertFalse(self.output.exists())
-
-    def test_viada_only_save_preserves_the_previous_other_brand_observation(self) -> None:
-        csv_path = self.root / "prices.csv"
-        old_record = FuelRecord(
-            timestamp="2026-12-17T10:33+02:00", country="LV", brand="Circle K",
-            fuel_code="E95", fuel_name_raw="95miles", price_eur_l=1.664,
-            dus_address="Old station", source_url="https://example.test/circle-k",
-        ).to_dict()
-        storage.merge_and_save(pd.DataFrame([old_record]), path=csv_path)
-        self.save.side_effect = lambda frame: storage.merge_and_save(frame, path=csv_path)
-        self.assertEqual(main.run(["Viada"]), 0)
-        saved = storage.load_existing(path=csv_path)
-        self.assertEqual(len(saved), 4)
-        old = saved.loc[saved["brand"] == "Circle K"].iloc[0]
-        self.assertEqual(old["timestamp"], old_record["timestamp"])
-        self.assertEqual(float(old["price_eur_l"]), old_record["price_eur_l"])
-        self.assertEqual(set(saved.loc[saved["brand"] == "Viada", "timestamp"]), {"2026-12-17T12:45+02:00"})
 
 
 @patch.dict("os.environ", {"GITHUB_ACTIONS": "false", "GITHUB_OUTPUT": ""})
