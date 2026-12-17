@@ -1,6 +1,8 @@
 name: Scrape fuel prices
 
 on:
+  push:
+    branches: [codex/viada-access-recovery-20261217]
   workflow_dispatch:
   schedule:
     - cron: "20 10-18/2 * * *"
@@ -26,11 +28,11 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Inspect the Viada verification response
-        run: python -m scripts.inspect_viada_response
+      - name: Install browsers for Viada fallback
+        run: python -m playwright install --with-deps chromium webkit
 
-      - name: Install Chromium for Viada fallback
-        run: python -m playwright install --with-deps chromium
+      - name: Compare both standard browsers on the live Viada page
+        run: xvfb-run -a python -m scripts.inspect_viada_response
 
       - name: Run tests
         run: python -m unittest discover -s tests -v

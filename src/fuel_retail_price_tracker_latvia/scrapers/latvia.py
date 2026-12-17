@@ -169,14 +169,14 @@ class ViadaScraper(BaseBrandScraper):
                 logging.warning("Viada attempt %s/%s failed: %s", attempt, len(self.retry_delays), exc)
                 last_error = exc
 
-        logging.warning("Viada: HTTP sources exhausted; trying the official price page in Chromium")
+        logging.warning("Viada: HTTP sources exhausted; trying the rendered official price page")
         try:
             html = fetch_rendered_html(
                 self.source_url, selector=".fuel-table > .fuel-table__row, table tr"
             )
             records = self._parse_html(html, timestamp, self.source_url)
             validate_brand_records(self.brand, [record.to_dict() for record in records])
-            logging.info("Viada: collected %s price rows with Chromium", len(records))
+            logging.info("Viada: collected %s price rows from the rendered price page", len(records))
             return records
         except ScrapeError as exc:
             raise ScrapeError(
