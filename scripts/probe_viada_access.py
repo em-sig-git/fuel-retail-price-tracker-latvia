@@ -3,7 +3,7 @@ import re
 import requests
 from bs4 import BeautifulSoup
 from src.fuel_retail_price_tracker_latvia.scrapers.latvia import ViadaScraper
-from src.fuel_retail_price_tracker_latvia.utils import DEFAULT_HEADERS
+from src.fuel_retail_price_tracker_latvia.utils import DEFAULT_HEADERS, timestamp_now_iso
 from src.fuel_retail_price_tracker_latvia.validation import validate_brand_records
 
 urls = [
@@ -14,6 +14,7 @@ urls = [
 with requests.Session() as session:
     scraper = ViadaScraper(session)
     for url in urls:
+        info = {"url": url}
         try:
             r = session.get(url, headers=DEFAULT_HEADERS, timeout=45)
             soup = BeautifulSoup(r.text, "lxml")
@@ -36,7 +37,7 @@ with requests.Session() as session:
                 info["api_id"] = p["id"]
             else:
                 html = r.text
-            records = scraper._parse_html(html, "2026-12-17T12:30+02:00", url)
+            records = scraper._parse_html(html, timestamp_now_iso(), url)
             validate_brand_records("Viada", [row.to_dict() for row in records])
             info["valid_prices"] = [(row.fuel_code, row.price_eur_l) for row in records]
         except Exception as e:

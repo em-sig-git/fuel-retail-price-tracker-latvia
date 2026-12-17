@@ -3,11 +3,18 @@ on:
   push:
     branches:
       - "codex/viada-access-recovery-20261217"
+    paths:
+      - scripts/probe_viada_access.py
+      - .github/workflows/check_viada_access.yml
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        sample: [1, 2, 3, 4]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7.0.1
