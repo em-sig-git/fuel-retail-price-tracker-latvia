@@ -42,9 +42,16 @@ jobs:
         run: xvfb-run -a python -m src.fuel_retail_price_tracker_latvia.main
 
       - name: Commit updated data
+        if: false
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data/*.csv
           git diff --cached --quiet || git commit -m "Update fuel price data"
           git push
+
+      - name: Require valid Viada data
+        if: contains(steps.scrape.outputs.missing_brands, 'Viada')
+        run: |
+          echo "::error title=Missing Viada prices::No valid Viada prices were collected"
+          exit 1
